@@ -241,8 +241,7 @@ for col in numeric_cols:
     )
 
 # --- Post-smooth freeze cleanup ---
-# FIX: use the same corrected run-length logic as fix_sensor_freeze (see
-# comment there) instead of the undercounting `value == shift(1)` approach.
+
 print("\n  Post-smooth freeze cleanup:")
 for col in numeric_cols:
     group_id = (df[col] != df[col].shift(1)).cumsum()
@@ -275,8 +274,7 @@ print("VERIFICATION")
 gaps = (df["date"].diff().dropna() > pd.Timedelta("1h")).sum()
 print(f"Time gaps             : {gaps}")
 
-# FIX: same corrected run-length logic, so this check actually reflects
-# what fix_sensor_freeze / the post-smooth cleanup consider a "run".
+
 df_tmp = df.set_index("date")
 max_freezes = {}
 for col in numeric_cols:
@@ -307,8 +305,7 @@ for col in numeric_cols:
     cap = caps_25[col]
     at_cap = df[col] >= cap * 0.98
     next_val = df[col].shift(-1)
-    # FIX: guard against divide-by-zero when df[col] == 0 (would otherwise
-    # produce inf and get spuriously flagged as a "cliff").
+   
     safe_denom = df[col].replace(0, np.nan)
     big_drop = (df[col] - next_val) / safe_denom > 0.40
     cliff = (at_cap & big_drop).sum()
@@ -361,26 +358,14 @@ for col in pollutant_columns:
     df[f"{col}_lag1"] = df[col].shift(1)
     df[f"{col}_lag24"] = df[col].shift(24)
 
-# FIX: rolling windows previously included the CURRENT row (pandas'
-# .rolling() is trailing-inclusive), so pm2_5_rolling3/24 and
-# pm10_rolling3/24 leaked the current-row pollutant value straight into
-# a feature — and the AQI target is built from that same current-row
-# value. shift(1) before rolling makes the window strictly past hours.
 for col in ["pm2_5", "pm10", "co"]:
     if col in df.columns:
         df[f"{col}_rolling3"] = df[col].shift(1).rolling(window=3, min_periods=1).mean()
         df[f"{col}_rolling24"] = df[col].shift(1).rolling(window=24, min_periods=1).mean()
 
 
-# Drop the first 24 rows instead of bfill() — those rows have NaN in the
-# _lag24 columns (nothing 24 hours earlier exists yet), and backward-filling
-# them would pull FUTURE values backward into those rows, which is a
-# (small) leak. We have plenty of data, so just drop them.
 df = df.iloc[24:].reset_index(drop=True)
 
-# Keep raw (unscaled) pm2_5 / pm10 for the AQI sub-index formulas later —
-# those formulas use real-world µg/m³ thresholds (e.g. <=30, <=60), so they
-# must NOT be run on standardized/scaled values.
 df["pm2_5_raw"] = df["pm2_5"]
 df["pm10_raw"] = df["pm10"]
 
