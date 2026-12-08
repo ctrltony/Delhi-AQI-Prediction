@@ -2,6 +2,8 @@
 
 A Random Forest pipeline that predicts Delhi's Air Quality Index (AQI) from two years of hourly pollutant readings (CO, NO, NO₂, SO₂, O₃, PM2.5, PM10, NH₃), paired with a static, data-driven dashboard that walks through the cleaning, feature engineering, and model results.
 
+![Dashboard overview](images/dashboard_hero.png)
+
 
 ## What's in here
 
@@ -13,6 +15,7 @@ A Random Forest pipeline that predicts Delhi's Air Quality Index (AQI) from two 
 | `delhi_aqi_final.csv` | Output after anomaly fixing / cleaning. |
 | `delhi_aqi_feature_engineered.csv` | Output after feature engineering, ready for model training. |
 | `index.html` | Static dashboard presenting the pipeline stages, data patterns, and model performance. |
+| `images/` | Model charts and dashboard screenshots used in this README. |
 | `data.js` | Precomputed stats (row counts, MAE, R², hourly/monthly AQI patterns, feature importances) consumed by `index.html`. |
 
 ## Pipeline versions
@@ -50,6 +53,32 @@ Running the script also produces `feature_importance.png` (top 15 features) and 
 | Train / test split | 15,155 / 3,789 hours |
 
 The dominant feature is `pm2_5_lag1` (PM2.5 one hour prior) — unsurprising, since AQI is highly autocorrelated hour to hour, but the engineered calendar and rolling features meaningfully sharpen the forecast beyond a naive lag baseline.
+
+### Model charts
+
+| Actual vs. predicted AQI (held-out hours) | Top 15 feature importances |
+|---|---|
+| ![Actual vs predicted AQI](images/actual_vs_predicted.png) | ![Feature importance](images/feature_importance.png) |
+
+## Dashboard screenshots
+
+Open `index.html` to explore these interactively.
+
+**Pipeline stages**
+
+![Pipeline stages](images/dashboard_pipeline.png)
+
+**Cleaning summary**
+
+![Cleaning summary](images/dashboard_cleaning.png)
+
+**Daily and seasonal AQI patterns**
+
+![AQI patterns](images/dashboard_patterns.png)
+
+**Model performance**
+
+![Model performance](images/dashboard_model.png)
 
 ## Running it locally
 
