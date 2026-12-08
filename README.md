@@ -1,6 +1,6 @@
 # Delhi AQI Prediction
 
-A Random Forest pipeline that predicts Delhi's Air Quality Index (AQI) from two years of hourly pollutant readings (CO, NO, NO₂, SO₂, O₃, PM2.5, PM10, NH₃), paired with a static, data-driven dashboard that walks through the cleaning, feature engineering, and model results.
+A Random Forest pipeline that **forecasts Delhi's Air Quality Index (AQI) one hour ahead** from two years of hourly pollutant readings (CO, NO, NO₂, SO₂, O₃, PM2.5, PM10, NH₃), paired with a static, data-driven dashboard that walks through the cleaning, feature engineering, and model results.
 
 ![Dashboard overview](images/dashboard_hero.png)
 
@@ -16,7 +16,7 @@ A Random Forest pipeline that predicts Delhi's Air Quality Index (AQI) from two 
 | `delhi_aqi_feature_engineered.csv` | Output after feature engineering, ready for model training. |
 | `index.html` | Static dashboard presenting the pipeline stages, data patterns, and model performance. |
 | `images/` | Model charts and dashboard screenshots used in this README. |
-| `data.js` | Precomputed stats (row counts, MAE, R², hourly/monthly AQI patterns, feature importances) consumed by `index.html`. |
+| `data.js` | Precomputed stats (row counts, MAE, R², hourly/monthly AQI patterns, feature importances) consumed by `index.html`. The model results in it are rewritten every time `main_changes.py` runs. |
 
 ## Pipeline versions
 
@@ -37,26 +37,45 @@ The pipeline also uses a **chronological train/test split** (`shuffle=False`) ra
 5. **Nighttime O₃ correction** — ozone should fall after dark (it forms from sunlight); implausibly high overnight O₃ readings are interpolated and hard-capped.
 6. **Plateau smoothing** — smooths interior points of flat runs sitting at the outlier ceiling.
 7. **Feature engineering** — calendar features (hour, month, day of week, season, weekend flag), cyclical sin/cos encodings, and lag (1h, 24h) + rolling (3h, 24h) pollutant features.
-8. **AQI target construction** — computed from raw PM2.5/PM10 sub-index formulas (CPCB methodology), taking the max of the two sub-indices.
-9. **Model training** — `RandomForestRegressor` (100 trees) on a chronological 80/20 split, evaluated with MAE and R².
+8. **AQI construction** — computed from raw PM2.5/PM10 sub-index formulas (CPCB methodology), taking the max of the two sub-indices.
+9. **Forecast target** — the model predicts the AQI `FORECAST_HORIZON` hours later (default: 1 hour). Inputs are only what is known at the current hour: every pollutant reading, the current AQI, and lag/rolling history.
+10. **Model training** — `RandomForestRegressor` (100 trees) on a chronological 80/20 split, evaluated with MAE and R² and compared with a "no change" baseline (AQI in an hour = AQI now).
+11. **Dashboard update** — writes the model results into `data.js` for `index.html`.
 
 Running the script also produces `feature_importance.png` (top 15 features) and `actual_vs_predicted.png` (scatter of predicted vs. actual AQI on the held-out set).
 
 ## Results
 
+The model forecasts the AQI **one hour ahead**, and is tested on the most recent 20% of hours, which it never saw during training.
+
 | Metric | Value |
 |---|---|
-| R² (held-out hours) | 0.983 |
-| MAE | ~15.97 AQI points |
+| R² (held-out future hours) | 0.972 |
+| MAE | 20.63 AQI points |
+| "No change" baseline MAE | 34.79 AQI points |
+| Improvement over baseline | 41% smaller error |
 | Rows used | 18,968 (after gap-filling) |
-| Features engineered | 49 |
-| Train / test split | 15,155 / 3,789 hours |
+| Train / test split | 15,154 / 3,789 hours |
 
-The dominant feature is `pm2_5_lag1` (PM2.5 one hour prior) — unsurprising, since AQI is highly autocorrelated hour to hour, but the engineered calendar and rolling features meaningfully sharpen the forecast beyond a naive lag baseline.
+The "no change" baseline simply assumes the AQI an hour from now equals the AQI now. Beating it is the real test of a short-term forecast: the R² looks high for both, because Delhi's AQI changes gradually from hour to hour.
+
+The most important input is `aqi_now` (the current AQI), followed by the current PM2.5 and PM10 readings and the time of day (`hour_sin`). The model adds most of its value by learning how the AQI tends to move next, for example the daily rise and fall shown in the dashboard.
+
+### Longer horizons
+
+Change `FORECAST_HORIZON` at the top of `main_changes.py` to forecast further ahead:
+
+| Horizon | Model MAE / R² | "No change" MAE / R² | Improvement |
+|---|---|---|---|
+| 1 hour | 20.63 / 0.972 | 34.79 / 0.913 | 41% |
+| 6 hours | 85.45 / 0.685 | 127.19 / 0.235 | 33% |
+| 24 hours | 116.94 / 0.447 | 121.06 / 0.287 | 3% |
+
+Accuracy drops quickly beyond a few hours. Next-day forecasts would need weather inputs (wind, temperature, humidity, rain), which this dataset does not include.
 
 ### Model charts
 
-| Actual vs. predicted AQI (held-out hours) | Top 15 feature importances |
+| 1-hour-ahead forecast vs. actual AQI (held-out hours) | Top 15 feature importances |
 |---|---|
 | ![Actual vs predicted AQI](images/actual_vs_predicted.png) | ![Feature importance](images/feature_importance.png) |
 
@@ -87,7 +106,7 @@ pip install pandas numpy scikit-learn matplotlib
 python main_changes.py
 ```
 
-This reads `delhi_aqi.csv`, runs the full pipeline, prints diagnostics for each cleaning step to the console, and writes `delhi_aqi_final.csv`, `delhi_aqi_feature_engineered.csv`, `feature_importance.png`, and `actual_vs_predicted.png`.
+This reads `delhi_aqi.csv`, runs the full pipeline, prints diagnostics for each cleaning step to the console, and writes `delhi_aqi_final.csv`, `delhi_aqi_feature_engineered.csv`, `feature_importance.png` and `actual_vs_predicted.png`, and updates the model results in `data.js`. Copy the two charts into `images/` to refresh the README.
 
 To view the dashboard, just open `index.html` in a browser — it reads its numbers from `data.js`, so no server is required.
 

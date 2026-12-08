@@ -205,9 +205,9 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
 
 <header class="hero">
   <div class="wrap">
-    <div class="eyebrow"><span class="dot"></span> Delhi, Nov 2020 – present · hourly sensor data</div>
-   <h1>We built a model to predict <span class="accent">Delhi's Air Quality</span> from pollutant and historical features.</h1>
-    <p class="hero-sub">Three years of hourly pollution readings, cleaned of sensor glitches and blind spots, turned into a Random Forest that predicts the Air Quality Index before it happens — off by an average of 16 points on a 0–500 scale.</p>
+    <div class="eyebrow"><span class="dot"></span> Delhi, Nov 2020 – Jan 2023 · hourly sensor data</div>
+   <h1>We built a model to forecast <span class="accent">Delhi's Air Quality</span> an hour before it happens.</h1>
+    <p class="hero-sub">Two years of hourly pollution readings, cleaned of sensor glitches and blind spots, turned into a Random Forest that forecasts the Air Quality Index <span id="heroHorizon">one hour</span> ahead — off by an average of <span id="heroMAE">21</span> points on a 0–500 scale, and <span id="heroGain">41%</span> more accurate than assuming the air stays the same.</p>
 
     <div class="spectrum-bar" id="heroSpectrum"></div>
     <div class="spectrum-labels">
@@ -215,8 +215,8 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
     </div>
 
     <div class="hero-stats reveal" id="heroStats">
-      <div class="hero-stat"><div class="num" id="statR2">–</div><div class="lbl">R² on unseen hours</div></div>
-      <div class="hero-stat"><div class="num" id="statMAE">–</div><div class="lbl">Mean error (AQI pts)</div></div>
+      <div class="hero-stat"><div class="num" id="statR2">–</div><div class="lbl">R² on unseen future hours</div></div>
+      <div class="hero-stat"><div class="num" id="statMAE">–</div><div class="lbl">Forecast error (AQI pts)</div></div>
       <div class="hero-stat"><div class="num" id="statRows">–</div><div class="lbl">Hourly readings used</div></div>
       <div class="hero-stat"><div class="num" id="statFeat">–</div><div class="lbl">Engineered features</div></div>
     </div>
@@ -264,7 +264,7 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
         <div class="pnum">05</div>
         <div>
           <h3>Compute AQI and train</h3>
-          <p>Derive the official AQI from PM2.5 and PM10 sub-indices, then train a Random Forest on a chronological split — tested only on hours the model never trained on.</p>
+          <p>Derive the official AQI from PM2.5 and PM10 sub-indices, then train a Random Forest to forecast the AQI one hour ahead from everything known at the current hour — tested on a chronological split, only on hours the model never trained on.</p>
         </div>
       </div>
     </div>
@@ -298,7 +298,7 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
     <div class="section-head reveal">
       <div class="section-tag">03 — What the cleaned data shows</div>
       <h2>Delhi's air has a rhythm</h2>
-      <p class="section-desc">Once cleaned, three years of readings reveal clear daily and seasonal patterns — the same patterns the model leans on to forecast.</p>
+      <p class="section-desc">Once cleaned, two years of readings reveal clear daily and seasonal patterns — the same patterns the model leans on to forecast.</p>
     </div>
 
     <div class="chart-row reveal">
@@ -330,15 +330,15 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
     <div class="section-head reveal">
       <div class="section-tag">04 — The prediction</div>
       <h2>How well the model actually forecasts</h2>
-      <p class="section-desc">Tested only on the most recent 20% of hours — a genuine future the model never trained on — not a random shuffled sample.</p>
+      <p class="section-desc">Tested only on the most recent 20% of hours — a genuine future the model never trained on — not a random shuffled sample. The yardstick is the simplest possible forecast: “the AQI an hour from now will be the same as now”.</p>
     </div>
 
     <div class="chart-row reveal">
       <div class="panel">
-        <div class="chart-title">Predicted vs. actual AQI (test hours)</div>
+        <div class="chart-title">1-hour-ahead forecast vs. actual AQI (test hours)</div>
         <div class="chart-wrap"><svg id="scatterChart" viewBox="0 0 480 480" width="100%"></svg></div>
         <div class="legend">
-          <span><span class="sw" style="background:var(--poor)"></span>prediction</span>
+          <span><span class="sw" style="background:var(--poor)"></span>forecast</span>
           <span><span class="sw" style="background:var(--satisfactory)"></span>perfect forecast</span>
         </div>
       </div>
@@ -351,15 +351,15 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
     <div class="grid-cards reveal" style="margin-top:20px;">
       <div class="card"><div class="cnum" id="m1">–</div><div class="clbl">R² score (1.0 = perfect)</div></div>
       <div class="card"><div class="cnum" id="m2">–</div><div class="clbl">Mean absolute error</div></div>
-      <div class="card"><div class="cnum" id="m3">–</div><div class="clbl">Training hours</div></div>
-      <div class="card"><div class="cnum" id="m4">–</div><div class="clbl">Held-out test hours</div></div>
+      <div class="card"><div class="cnum" id="m3">–</div><div class="clbl">Error if you assume “no change”</div></div>
+      <div class="card"><div class="cnum" id="m4">–</div><div class="clbl">Smaller error than “no change”</div></div>
     </div>
   </div>
 </section>
 
 <footer>
   <div class="wrap">
-    <p>AQI is derived from PM2.5 and PM10 sub-indices on the Indian CPCB scale (0–500). The model is a Random Forest trained on lagged pollutant history, rolling averages, and cyclical time features, split chronologically so the test set is genuinely unseen future data.</p>
+    <p>AQI is derived from PM2.5 and PM10 sub-indices on the Indian CPCB scale (0–500). The model is a Random Forest that forecasts the AQI one hour ahead from the current hour's readings, lagged pollutant history, rolling averages, and cyclical time features, split chronologically so the test set is genuinely unseen future data.</p>
     <div class="foot-links">
       <span>delhi_aqi.csv → cleaning → feature engineering → random forest</span>
     </div>
@@ -407,8 +407,13 @@ document.getElementById('nightCount').textContent = fmt(DATA.anomaly_fixes.night
 
 document.getElementById('m1').textContent = DATA.r2.toFixed(3);
 document.getElementById('m2').textContent = DATA.mae.toFixed(2) + ' pts';
-document.getElementById('m3').textContent = fmt(DATA.n_train);
-document.getElementById('m4').textContent = fmt(DATA.n_test);
+document.getElementById('m3').textContent = DATA.baseline_mae.toFixed(2) + ' pts';
+const gain = Math.round(100 * (1 - DATA.mae / DATA.baseline_mae)) + '%';
+document.getElementById('m4').textContent = gain;
+const horizonText = DATA.horizon_hours === 1 ? 'one hour' : DATA.horizon_hours + ' hours';
+document.getElementById('heroHorizon').textContent = horizonText;
+document.getElementById('heroMAE').textContent = Math.round(DATA.mae);
+document.getElementById('heroGain').textContent = gain;
 
 // ---- bucket bar ----
 (function(){
@@ -591,7 +596,7 @@ function bucketFor(v){
     const y = pad + (H-2*pad)*(1-f);
     const x = pad + (H-2*pad)*f;
     svg.appendChild(el('line',{x1:pad,x2:W-pad,y1:y,y2:y,class:'gridline'}));
-    svg.appendChild(Object.assign(el('text',{x:6,y:y+3,class:'axis-label'}),{textContent:Math.round(maxV*f)}));
+    svg.appendChild(Object.assign(el('text',{x:pad-6,y:y+3,'text-anchor':'end',class:'axis-label'}),{textContent:Math.round(maxV*f)}));
     svg.appendChild(Object.assign(el('text',{x, y:H-pad+16,'text-anchor':'middle',class:'axis-label'}),{textContent:Math.round(maxV*f)}));
   });
 
@@ -601,13 +606,13 @@ function bucketFor(v){
     const x = pad + (d.actual/maxV)*(W-2*pad);
     const y = H-pad - (d.predicted/maxV)*(H-2*pad);
     const c = el('circle',{cx:x,cy:y,r:2.6,fill:'var(--poor)',opacity:0.55});
-    c.addEventListener('mousemove', e=>showTip(e, `actual ${Math.round(d.actual)} · predicted ${Math.round(d.predicted)}`));
+    c.addEventListener('mousemove', e=>showTip(e, `actual ${Math.round(d.actual)} · forecast ${Math.round(d.predicted)}`));
     c.addEventListener('mouseleave', hideTip);
     svg.appendChild(c);
   });
 
-  svg.appendChild(Object.assign(el('text',{x:W/2,y:H-6,'text-anchor':'middle',class:'axis-label'}),{textContent:'actual AQI'}));
-  svg.appendChild(Object.assign(el('text',{x:12,y:H/2,'text-anchor':'middle',class:'axis-label',transform:`rotate(-90 12 ${H/2})`}),{textContent:'predicted AQI'}));
+  svg.appendChild(Object.assign(el('text',{x:W/2,y:H-6,'text-anchor':'middle',class:'axis-label'}),{textContent:'actual AQI (1h later)'}));
+  svg.appendChild(Object.assign(el('text',{x:10,y:H/2,'text-anchor':'middle',class:'axis-label',transform:`rotate(-90 10 ${H/2})`}),{textContent:'forecast AQI'}));
 })();
 
 // ---- feature importance ----

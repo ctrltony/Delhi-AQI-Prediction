@@ -5,6 +5,9 @@ Delhi AQI pipeline
 3. AQI target construction + Random Forest model
 """
 
+import json
+import re
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -20,6 +23,7 @@ IQR_MULTIPLIER = 2.5
 NIGHT_O3_THRESHOLD = 40
 NIGHT_START_HOUR = 20
 NIGHT_END_HOUR = 6
+FORECAST_HORIZON = 1  # hours ahead to forecast AQI (e.g. 1, 6, 24)
 
 
 # ============================================================
@@ -401,8 +405,20 @@ df["pm10_aqi"] = df["pm10_raw"].apply(get_pm10_subindex)
 df["aqi"] = df[["pm25_aqi", "pm10_aqi"]].max(axis=1).round(0)
 df = df.drop(columns=["pm25_aqi", "pm10_aqi", "pm2_5_raw", "pm10_raw"])
 
-target_col = "aqi" if "aqi" in df.columns else "pm2_5"
-X = df.drop(columns=[target_col, "pm2_5", "pm10"], errors="ignore")
+# ------------------------------------------------------------
+# FORECAST TARGET: AQI `FORECAST_HORIZON` hours AHEAD
+# ------------------------------------------------------------
+# Each row describes "now" (hour t): every pollutant reading at t, the
+# AQI at t, and lag/rolling features built only from earlier hours.
+# The target is the AQI at hour t + FORECAST_HORIZON, which is not yet
+# known at time t. That makes this a genuine forecast, not an estimate
+# of the current hour's AQI.
+df = df.rename(columns={"aqi": "aqi_now"})
+target_col = f"aqi_t_plus_{FORECAST_HORIZON}h"
+df[target_col] = df["aqi_now"].shift(-FORECAST_HORIZON)
+df = df.dropna(subset=[target_col]).reset_index(drop=True)
+
+X = df.drop(columns=[target_col])
 y = df[target_col]
 
 # Chronological split (no shuffling) — the test set is a genuine block of
@@ -424,9 +440,17 @@ predictions = model.predict(X_test)
 mae = mean_absolute_error(y_test, predictions)
 r2 = r2_score(y_test, predictions)
 
-print(f"Target Variable Used: {target_col}")
-print(f"Mean Absolute Error (MAE): {mae:.2f}")
-print(f"R-squared (R2) Score: {r2:.2f}")
+# Persistence baseline: "AQI in N hours will equal AQI now".
+# A forecast is only useful if it beats this.
+baseline_mae = mean_absolute_error(y_test, X_test["aqi_now"])
+baseline_r2 = r2_score(y_test, X_test["aqi_now"])
+
+print(f"\nForecast horizon      : {FORECAST_HORIZON} hour(s) ahead")
+print(f"Target Variable Used  : {target_col}")
+print(f"Train / test rows     : {len(X_train)} / {len(X_test)}")
+print(f"Model    MAE / R2     : {mae:.2f} / {r2:.3f}")
+print(f"Baseline MAE / R2     : {baseline_mae:.2f} / {baseline_r2:.3f}  (AQI stays the same)")
+print(f"MAE improvement       : {100 * (1 - mae / baseline_mae):.1f}% better than baseline")
 
 # --- Feature importance plot ---
 importances = model.feature_importances_
@@ -437,7 +461,7 @@ plt.figure(figsize=(10, 8))
 plt.barh(importance_df["Feature"], importance_df["Importance"], color="steelblue")
 plt.xlabel("Importance Score")
 plt.ylabel("Features")
-plt.title("Top 15 Random Forest Feature Importances")
+plt.title(f"Top 15 Feature Importances ({FORECAST_HORIZON}h-ahead forecast)")
 plt.tight_layout()
 plt.savefig("feature_importance.png")
 print("Chart successfully saved as feature_importance.png!")
@@ -476,15 +500,15 @@ plt.xlim(min_val, max_val)
 plt.ylim(min_val, max_val)
 
 # Labels and title
-plt.xlabel("Actual AQI")
-plt.ylabel("Predicted AQI")
-plt.title("Actual vs Predicted AQI (Random Forest)")
+plt.xlabel(f"Actual AQI ({FORECAST_HORIZON}h later)")
+plt.ylabel(f"Forecast AQI ({FORECAST_HORIZON}h ahead)")
+plt.title(f"Actual vs Forecast AQI, {FORECAST_HORIZON}h ahead (Random Forest)")
 
 # Display evaluation metrics
 plt.text(
     0.05,
     0.95,
-    f"MAE = {mae:.2f}\nR² = {r2:.3f}",
+    f"MAE = {mae:.2f}\nR² = {r2:.3f}\nBaseline MAE = {baseline_mae:.2f}",
     transform=plt.gca().transAxes,
     fontsize=11,
     verticalalignment="top",
@@ -496,6 +520,45 @@ plt.legend()
 plt.tight_layout()
 
 plt.savefig("actual_vs_predicted.png", dpi=300)
-plt.show()
 
 print("Chart successfully saved as actual_vs_predicted.png!")
+
+
+# ============================================================
+# STEP 11 — UPDATE DASHBOARD DATA (data.js)
+# ============================================================
+# Writes this run's model results into data.js so index.html always shows
+# the numbers from the latest run. Only the model keys are replaced; the
+# cleaning stats and AQI patterns already in data.js are kept as they are.
+with open("data.js", encoding="utf-8") as f:
+    dashboard = json.loads(re.search(r"\{.*\}", f.read(), re.S).group(0))
+
+y_test_list = y_test.reset_index(drop=True)
+top_features = (
+    pd.DataFrame({"feature": X.columns, "importance": model.feature_importances_})
+    .sort_values("importance", ascending=False)
+    .head(15)
+)
+dashboard.update({
+    "target": target_col,
+    "horizon_hours": FORECAST_HORIZON,
+    "mae": round(mae, 2),
+    "r2": round(r2, 3),
+    "baseline_mae": round(baseline_mae, 2),
+    "baseline_r2": round(baseline_r2, 3),
+    "n_train": len(X_train),
+    "n_test": len(X_test),
+    # every 6th test hour keeps the dashboard scatter light
+    "scatter": [
+        {"actual": float(a), "predicted": round(float(p), 2)}
+        for a, p in zip(y_test_list.iloc[::6], predictions[::6])
+    ],
+    "feature_importance": [
+        {"feature": f, "importance": round(float(i), 4)}
+        for f, i in zip(top_features["feature"], top_features["importance"])
+    ],
+})
+
+with open("data.js", "w", encoding="utf-8") as f:
+    f.write("const DATA = " + json.dumps(dashboard, ensure_ascii=False) + ";\n")
+print("Dashboard data updated → data.js")
