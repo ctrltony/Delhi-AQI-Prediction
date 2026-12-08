@@ -9,8 +9,7 @@ A Random Forest pipeline that **forecasts Delhi's Air Quality Index (AQI) one ho
 
 | File | Purpose |
 |---|---|
-| `main_changes.py` | **The pipeline to run.** Final, corrected version — see [Pipeline versions](#pipeline-versions) below. |
-| `main.py`, `main_new.py` | Earlier iterations of the pipeline, kept for reference. |
+| `main_changes.py` | **The pipeline to run.** See [Bugs fixed along the way](#bugs-fixed-along-the-way) below. |
 | `delhi_aqi.csv` | Raw hourly pollutant readings. |
 | `delhi_aqi_final.csv` | Output after anomaly fixing / cleaning. |
 | `delhi_aqi_feature_engineered.csv` | Output after feature engineering, ready for model training. |
@@ -18,9 +17,9 @@ A Random Forest pipeline that **forecasts Delhi's Air Quality Index (AQI) one ho
 | `images/` | Model charts and dashboard screenshots used in this README. |
 | `data.js` | Precomputed stats (row counts, MAE, R², hourly/monthly AQI patterns, feature importances) consumed by `index.html`. The model results in it are rewritten every time `main_changes.py` runs. |
 
-## Pipeline versions
+## Bugs fixed along the way
 
-There are three copies of the pipeline in the repo, representing its evolution. **`main_changes.py` is the one to use** - it fixes three bugs present in the earlier versions:
+`main_changes.py` fixes three bugs found in earlier versions of the pipeline:
 
 1. **Sensor freeze detection undercounted run lengths.** The earlier `value == shift(1)` check never flags the first value in a frozen run, so it was never replaced. `main_changes.py` groups consecutive equal values directly, capturing the full run.
 2. **Rolling-window features leaked the current hour.** Pandas' `.rolling()` is trailing-inclusive by default, so `pm2_5_rolling3` / `pm10_rolling3` etc. included the very row the AQI target was computed from. Fixed by shifting one step before rolling, so windows only look at strictly past hours.
