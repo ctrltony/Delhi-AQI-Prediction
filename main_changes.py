@@ -23,7 +23,8 @@ IQR_MULTIPLIER = 2.5
 NIGHT_O3_THRESHOLD = 40
 NIGHT_START_HOUR = 20
 NIGHT_END_HOUR = 6
-FORECAST_HORIZON = 1  # hours ahead to forecast AQI (e.g. 1, 6, 24)
+FORECAST_HORIZON = 1  # primary horizon (controls charts + top-level default)
+FORECAST_HORIZONS = [1, 6, 24]  # horizons exported for dashboard switcher
 
 
 # ============================================================
@@ -410,118 +411,140 @@ df = df.drop(columns=["pm25_aqi", "pm10_aqi", "pm2_5_raw", "pm10_raw"])
 # ------------------------------------------------------------
 # Each row describes "now" (hour t): every pollutant reading at t, the
 # AQI at t, and lag/rolling features built only from earlier hours.
-# The target is the AQI at hour t + FORECAST_HORIZON, which is not yet
-# known at time t. That makes this a genuine forecast, not an estimate
-# of the current hour's AQI.
+# The target is the AQI at hour t + horizon, which is not yet known at
+# time t. That makes this a genuine forecast, not an estimate of the
+# current hour's AQI.
 df = df.rename(columns={"aqi": "aqi_now"})
-target_col = f"aqi_t_plus_{FORECAST_HORIZON}h"
-df[target_col] = df["aqi_now"].shift(-FORECAST_HORIZON)
-df = df.dropna(subset=[target_col]).reset_index(drop=True)
 
-X = df.drop(columns=[target_col])
-y = df[target_col]
 
-# Chronological split (no shuffling) — the test set is a genuine block of
-# "future" rows the model has never seen, which matters because lag/rolling
-# features make neighboring rows look very similar.
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, shuffle=False
-)
-X_train = X_train.copy()
-X_test = X_test.copy()
+def evaluate_horizon(base_df, horizon, save_charts=False):
+    """Train and evaluate a chronological Random Forest forecast for `horizon` hours ahead."""
+    horizon_df = base_df.copy()
+    target_col = f"aqi_t_plus_{horizon}h"
+    horizon_df[target_col] = horizon_df["aqi_now"].shift(-horizon)
+    horizon_df = horizon_df.dropna(subset=[target_col]).reset_index(drop=True)
 
-# No feature scaling: RandomForestRegressor splits on relative order, not
-# magnitude, so StandardScaler here would have zero effect on predictions
-# or feature importances — just extra work.
-model = RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
-model.fit(X_train, y_train)
+    X = horizon_df.drop(columns=[target_col])
+    y = horizon_df[target_col]
 
-predictions = model.predict(X_test)
-mae = mean_absolute_error(y_test, predictions)
-r2 = r2_score(y_test, predictions)
+    # Chronological split (no shuffling) — the test set is a genuine block of
+    # "future" rows the model has never seen, which matters because lag/rolling
+    # features make neighboring rows look very similar.
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, shuffle=False
+    )
+    X_train = X_train.copy()
+    X_test = X_test.copy()
 
-# Persistence baseline: "AQI in N hours will equal AQI now".
-# A forecast is only useful if it beats this.
-baseline_mae = mean_absolute_error(y_test, X_test["aqi_now"])
-baseline_r2 = r2_score(y_test, X_test["aqi_now"])
+    # No feature scaling: RandomForestRegressor splits on relative order, not
+    # magnitude, so StandardScaler here would have zero effect on predictions
+    # or feature importances — just extra work.
+    model = RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
+    model.fit(X_train, y_train)
 
-print(f"\nForecast horizon      : {FORECAST_HORIZON} hour(s) ahead")
-print(f"Target Variable Used  : {target_col}")
-print(f"Train / test rows     : {len(X_train)} / {len(X_test)}")
-print(f"Model    MAE / R2     : {mae:.2f} / {r2:.3f}")
-print(f"Baseline MAE / R2     : {baseline_mae:.2f} / {baseline_r2:.3f}  (AQI stays the same)")
-print(f"MAE improvement       : {100 * (1 - mae / baseline_mae):.1f}% better than baseline")
+    predictions = model.predict(X_test)
+    mae = mean_absolute_error(y_test, predictions)
+    r2 = r2_score(y_test, predictions)
 
-# --- Feature importance plot ---
-importances = model.feature_importances_
-importance_df = pd.DataFrame({"Feature": X.columns, "Importance": importances})
-importance_df = importance_df.sort_values(by="Importance", ascending=True).tail(15)
+    # Persistence baseline: "AQI in N hours will equal AQI now".
+    # A forecast is only useful if it beats this.
+    baseline_mae = mean_absolute_error(y_test, X_test["aqi_now"])
+    baseline_r2 = r2_score(y_test, X_test["aqi_now"])
 
-plt.figure(figsize=(10, 8))
-plt.barh(importance_df["Feature"], importance_df["Importance"], color="steelblue")
-plt.xlabel("Importance Score")
-plt.ylabel("Features")
-plt.title(f"Top 15 Feature Importances ({FORECAST_HORIZON}h-ahead forecast)")
-plt.tight_layout()
-plt.savefig("feature_importance.png")
-print("Chart successfully saved as feature_importance.png!")
+    print(f"\nForecast horizon      : {horizon} hour(s) ahead")
+    print(f"Target Variable Used  : {target_col}")
+    print(f"Train / test rows     : {len(X_train)} / {len(X_test)}")
+    print(f"Model    MAE / R2     : {mae:.2f} / {r2:.3f}")
+    print(f"Baseline MAE / R2     : {baseline_mae:.2f} / {baseline_r2:.3f}  (AQI stays the same)")
+    print(f"MAE improvement       : {100 * (1 - mae / baseline_mae):.1f}% better than baseline")
 
-# ============================================================
-# Actual vs Predicted AQI
-# ============================================================
-plt.figure(figsize=(8, 8))
+    importances = model.feature_importances_
+    importance_all = pd.DataFrame({"feature": X.columns, "importance": importances})
 
-# Scatter plot
-plt.scatter(
-    y_test,
-    predictions,
-    color="steelblue",
-    alpha=0.7,
-    edgecolors="black",
-    s=45,
-    label="Predictions"
-)
+    if save_charts:
+        importance_df = importance_all.sort_values(by="importance", ascending=True).tail(15)
 
-# Perfect prediction line (y = x)
-min_val = min(y_test.min(), predictions.min())
-max_val = max(y_test.max(), predictions.max())
+        plt.figure(figsize=(10, 8))
+        plt.barh(importance_df["feature"], importance_df["importance"], color="steelblue")
+        plt.xlabel("Importance Score")
+        plt.ylabel("Features")
+        plt.title(f"Top 15 Feature Importances ({horizon}h-ahead forecast)")
+        plt.tight_layout()
+        plt.savefig("feature_importance.png")
+        plt.close()
+        print("Chart successfully saved as feature_importance.png!")
 
-plt.plot(
-    [min_val, max_val],
-    [min_val, max_val],
-    color="red",
-    linestyle="--",
-    linewidth=2,
-    label="Perfect Prediction"
-)
+        plt.figure(figsize=(8, 8))
+        plt.scatter(
+            y_test,
+            predictions,
+            color="steelblue",
+            alpha=0.7,
+            edgecolors="black",
+            s=45,
+            label="Predictions",
+        )
 
-# Same scale on both axes
-plt.xlim(min_val, max_val)
-plt.ylim(min_val, max_val)
+        min_val = min(y_test.min(), predictions.min())
+        max_val = max(y_test.max(), predictions.max())
+        plt.plot(
+            [min_val, max_val],
+            [min_val, max_val],
+            color="red",
+            linestyle="--",
+            linewidth=2,
+            label="Perfect Prediction",
+        )
 
-# Labels and title
-plt.xlabel(f"Actual AQI ({FORECAST_HORIZON}h later)")
-plt.ylabel(f"Forecast AQI ({FORECAST_HORIZON}h ahead)")
-plt.title(f"Actual vs Forecast AQI, {FORECAST_HORIZON}h ahead (Random Forest)")
+        plt.xlim(min_val, max_val)
+        plt.ylim(min_val, max_val)
+        plt.xlabel(f"Actual AQI ({horizon}h later)")
+        plt.ylabel(f"Forecast AQI ({horizon}h ahead)")
+        plt.title(f"Actual vs Forecast AQI, {horizon}h ahead (Random Forest)")
+        plt.text(
+            0.05,
+            0.95,
+            f"MAE = {mae:.2f}\nR² = {r2:.3f}\nBaseline MAE = {baseline_mae:.2f}",
+            transform=plt.gca().transAxes,
+            fontsize=11,
+            verticalalignment="top",
+            bbox=dict(facecolor="white", edgecolor="gray"),
+        )
+        plt.grid(True, alpha=0.3)
+        plt.legend()
+        plt.tight_layout()
+        plt.savefig("actual_vs_predicted.png", dpi=300)
+        plt.close()
+        print("Chart successfully saved as actual_vs_predicted.png!")
 
-# Display evaluation metrics
-plt.text(
-    0.05,
-    0.95,
-    f"MAE = {mae:.2f}\nR² = {r2:.3f}\nBaseline MAE = {baseline_mae:.2f}",
-    transform=plt.gca().transAxes,
-    fontsize=11,
-    verticalalignment="top",
-    bbox=dict(facecolor="white", edgecolor="gray")
-)
+    y_test_list = y_test.reset_index(drop=True)
+    top_features = importance_all.sort_values("importance", ascending=False).head(15)
+    return {
+        "target": target_col,
+        "horizon_hours": horizon,
+        "mae": round(mae, 2),
+        "r2": round(r2, 3),
+        "baseline_mae": round(baseline_mae, 2),
+        "baseline_r2": round(baseline_r2, 3),
+        "n_train": len(X_train),
+        "n_test": len(X_test),
+        # every 6th test hour keeps the dashboard scatter light
+        "scatter": [
+            {"actual": float(a), "predicted": round(float(p), 2)}
+            for a, p in zip(y_test_list.iloc[::6], predictions[::6])
+        ],
+        "feature_importance": [
+            {"feature": f, "importance": round(float(i), 4)}
+            for f, i in zip(top_features["feature"], top_features["importance"])
+        ],
+    }
 
-plt.grid(True, alpha=0.3)
-plt.legend()
-plt.tight_layout()
 
-plt.savefig("actual_vs_predicted.png", dpi=300)
-
-print("Chart successfully saved as actual_vs_predicted.png!")
+horizons_to_run = list(dict.fromkeys([*FORECAST_HORIZONS, FORECAST_HORIZON]))
+horizon_results = {
+    h: evaluate_horizon(df, h, save_charts=(h == FORECAST_HORIZON))
+    for h in horizons_to_run
+}
 
 
 # ============================================================
@@ -533,31 +556,11 @@ print("Chart successfully saved as actual_vs_predicted.png!")
 with open("data.js", encoding="utf-8") as f:
     dashboard = json.loads(re.search(r"\{.*\}", f.read(), re.S).group(0))
 
-y_test_list = y_test.reset_index(drop=True)
-top_features = (
-    pd.DataFrame({"feature": X.columns, "importance": model.feature_importances_})
-    .sort_values("importance", ascending=False)
-    .head(15)
-)
-dashboard.update({
-    "target": target_col,
-    "horizon_hours": FORECAST_HORIZON,
-    "mae": round(mae, 2),
-    "r2": round(r2, 3),
-    "baseline_mae": round(baseline_mae, 2),
-    "baseline_r2": round(baseline_r2, 3),
-    "n_train": len(X_train),
-    "n_test": len(X_test),
-    # every 6th test hour keeps the dashboard scatter light
-    "scatter": [
-        {"actual": float(a), "predicted": round(float(p), 2)}
-        for a, p in zip(y_test_list.iloc[::6], predictions[::6])
-    ],
-    "feature_importance": [
-        {"feature": f, "importance": round(float(i), 4)}
-        for f, i in zip(top_features["feature"], top_features["importance"])
-    ],
-})
+dashboard.update(horizon_results[FORECAST_HORIZON])
+dashboard["horizons"] = {
+    str(h): horizon_results[h]
+    for h in sorted(horizon_results)
+}
 
 with open("data.js", "w", encoding="utf-8") as f:
     f.write("const DATA = " + json.dumps(dashboard, ensure_ascii=False) + ";\n")

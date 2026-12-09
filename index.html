@@ -154,6 +154,24 @@ h2{
 /* ---------- charts ---------- */
 .chart-row{display:grid;grid-template-columns:1.3fr 1fr;gap:20px;align-items:stretch;}
 @media(max-width:860px){.chart-row{grid-template-columns:1fr;}}
+.horizon-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  margin-bottom:24px;
+}
+.horizon-tabs{
+  display:inline-flex;gap:4px;padding:4px;
+  background:var(--bg-panel);border:1px solid var(--line);border-radius:10px;
+}
+.horizon-tab{
+  appearance:none;background:transparent;border:none;cursor:pointer;
+  padding:8px 16px;border-radius:7px;
+  font-family:var(--font-mono);font-size:12.5px;font-weight:500;
+  color:var(--text-dim);transition:background .15s,color .15s;
+}
+.horizon-tab:hover{color:var(--text);background:var(--bg-panel-2);}
+.horizon-tab.active{background:var(--poor);color:#14171a;font-weight:600;}
+.horizon-tab:focus-visible{outline:2px solid var(--moderate);outline-offset:2px;}
+.horizon-meta{font-family:var(--font-mono);font-size:12px;color:var(--text-dimmer);}
 .chart-title{font-family:var(--font-mono);font-size:12.5px;color:var(--text-dim);margin-bottom:16px;text-transform:uppercase;letter-spacing:0.04em;}
 svg text{font-family:var(--font-mono);}
 .axis-label{fill:var(--text-dimmer);font-size:10px;}
@@ -206,7 +224,7 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
 <header class="hero">
   <div class="wrap">
     <div class="eyebrow"><span class="dot"></span> Delhi, Nov 2020 – Jan 2023 · hourly sensor data</div>
-   <h1>We built a model to forecast <span class="accent">Delhi's Air Quality</span> an hour before it happens.</h1>
+   <h1>We built a model to forecast <span class="accent">Delhi's Air Quality</span> <span id="heroTitleHorizon">an hour</span> before it happens.</h1>
     <p class="hero-sub">Two years of hourly pollution readings, cleaned of sensor glitches and blind spots, turned into a Random Forest that forecasts the Air Quality Index <span id="heroHorizon">one hour</span> ahead — off by an average of <span id="heroMAE">21</span> points on a 0–500 scale, and <span id="heroGain">41%</span> more accurate than assuming the air stays the same.</p>
 
     <div class="spectrum-bar" id="heroSpectrum"></div>
@@ -330,12 +348,17 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
     <div class="section-head reveal">
       <div class="section-tag">04 — The prediction</div>
       <h2>How well the model actually forecasts</h2>
-      <p class="section-desc">Tested only on the most recent 20% of hours — a genuine future the model never trained on — not a random shuffled sample. The yardstick is the simplest possible forecast: “the AQI an hour from now will be the same as now”.</p>
+      <p class="section-desc">Tested only on the most recent 20% of hours — a genuine future the model never trained on — not a random shuffled sample. The yardstick is the simplest possible forecast: “the AQI <span id="baselineHorizon">an hour</span> from now will be the same as now”.</p>
+    </div>
+
+    <div class="horizon-bar reveal">
+      <div class="horizon-tabs" id="horizonTabs" role="tablist" aria-label="Forecast horizon"></div>
+      <div class="horizon-meta" id="horizonMeta">–</div>
     </div>
 
     <div class="chart-row reveal">
       <div class="panel">
-        <div class="chart-title">1-hour-ahead forecast vs. actual AQI (test hours)</div>
+        <div class="chart-title" id="scatterTitle">1-hour-ahead forecast vs. actual AQI (test hours)</div>
         <div class="chart-wrap"><svg id="scatterChart" viewBox="0 0 480 480" width="100%"></svg></div>
         <div class="legend">
           <span><span class="sw" style="background:var(--poor)"></span>forecast</span>
@@ -343,7 +366,7 @@ footer .credits{margin-top:28px;padding-top:22px;border-top:1px solid var(--line
         </div>
       </div>
       <div class="panel">
-        <div class="chart-title">What the model leans on most</div>
+        <div class="chart-title" id="importanceTitle">What the model leans on most</div>
         <div class="chart-wrap"><svg id="importanceChart" viewBox="0 0 460 480" width="100%"></svg></div>
       </div>
     </div>
@@ -391,9 +414,7 @@ function fmt(n){ return n.toLocaleString('en-US'); }
   });
 })();
 
-// ---- hero + metric numbers ----
-document.getElementById('statR2').textContent = DATA.r2.toFixed(2);
-document.getElementById('statMAE').textContent = '±' + DATA.mae.toFixed(1);
+// ---- static cleaning & row numbers ----
 document.getElementById('statRows').textContent = fmt(DATA.rows_after_gap_fill);
 document.getElementById('statFeat').textContent = DATA.features_engineered;
 
@@ -404,16 +425,6 @@ document.getElementById('c3').textContent = fmt(totalCapped);
 const totalFrozen = Object.values(DATA.anomaly_fixes.sensor_freeze_fixed).reduce((a,b)=>a+b,0);
 document.getElementById('c4').textContent = fmt(totalFrozen);
 document.getElementById('nightCount').textContent = fmt(DATA.anomaly_fixes.night_o3_corrected);
-
-document.getElementById('m1').textContent = DATA.r2.toFixed(3);
-document.getElementById('m2').textContent = DATA.mae.toFixed(2) + ' pts';
-document.getElementById('m3').textContent = DATA.baseline_mae.toFixed(2) + ' pts';
-const gain = Math.round(100 * (1 - DATA.mae / DATA.baseline_mae)) + '%';
-document.getElementById('m4').textContent = gain;
-const horizonText = DATA.horizon_hours === 1 ? 'one hour' : DATA.horizon_hours + ' hours';
-document.getElementById('heroHorizon').textContent = horizonText;
-document.getElementById('heroMAE').textContent = Math.round(DATA.mae);
-document.getElementById('heroGain').textContent = gain;
 
 // ---- bucket bar ----
 (function(){
@@ -586,10 +597,11 @@ function bucketFor(v){
 }
 
 // ---- scatter: actual vs predicted ----
-(function(){
+function renderScatter(hd){
   const svg = document.getElementById('scatterChart');
+  svg.innerHTML = '';
   const W=480,H=480,pad=44;
-  const data = DATA.scatter;
+  const data = hd.scatter;
   const maxV = Math.max(...data.map(d=>Math.max(d.actual,d.predicted)))*1.03;
 
   [0,0.25,0.5,0.75,1].forEach(f=>{
@@ -611,15 +623,16 @@ function bucketFor(v){
     svg.appendChild(c);
   });
 
-  svg.appendChild(Object.assign(el('text',{x:W/2,y:H-6,'text-anchor':'middle',class:'axis-label'}),{textContent:'actual AQI (1h later)'}));
+  svg.appendChild(Object.assign(el('text',{x:W/2,y:H-6,'text-anchor':'middle',class:'axis-label'}),{textContent:`actual AQI (${hd.horizon_hours}h later)`}));
   svg.appendChild(Object.assign(el('text',{x:10,y:H/2,'text-anchor':'middle',class:'axis-label',transform:`rotate(-90 10 ${H/2})`}),{textContent:'forecast AQI'}));
-})();
+}
 
 // ---- feature importance ----
-(function(){
+function renderImportance(hd){
   const svg = document.getElementById('importanceChart');
+  svg.innerHTML = '';
   const W=460,H=480,padL=118,padR=44,padT=10,padB=10;
-  const data = DATA.feature_importance.slice(0,12).reverse();
+  const data = hd.feature_importance.slice(0,12).reverse();
   const maxV = Math.max(...data.map(d=>d.importance))*1.1;
   const bh = (H-padT-padB)/data.length;
 
@@ -632,6 +645,72 @@ function bucketFor(v){
     rect.addEventListener('mouseleave', hideTip);
     svg.appendChild(rect);
   });
+}
+
+// ---- horizon switcher ----
+const HORIZONS = DATA.horizons || { [String(DATA.horizon_hours)]: DATA };
+const AVAILABLE_HORIZONS = Object.keys(HORIZONS).map(Number).sort((a,b)=>a-b);
+
+function selectHorizon(h){
+  const hd = HORIZONS[String(h)] || DATA;
+  const hrs = hd.horizon_hours;
+  hideTip();
+
+  document.querySelectorAll('#horizonTabs .horizon-tab').forEach(btn=>{
+    const active = Number(btn.dataset.horizon) === hrs;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    btn.tabIndex = active ? 0 : -1;
+  });
+
+  const gain = Math.round(100 * (1 - hd.mae / hd.baseline_mae)) + '%';
+  const horizonText = hrs === 1 ? 'one hour' : `${hrs} hours`;
+  const shortHorizonText = hrs === 1 ? 'an hour' : `${hrs} hours`;
+
+  document.getElementById('statR2').textContent = hd.r2.toFixed(2);
+  document.getElementById('statMAE').textContent = '±' + hd.mae.toFixed(1);
+  document.getElementById('heroTitleHorizon').textContent = shortHorizonText;
+  document.getElementById('heroHorizon').textContent = horizonText;
+  document.getElementById('heroMAE').textContent = Math.round(hd.mae);
+  document.getElementById('heroGain').textContent = gain;
+
+  document.getElementById('baselineHorizon').textContent = shortHorizonText;
+  document.getElementById('horizonMeta').textContent = `train ${fmt(hd.n_train)} hrs · test ${fmt(hd.n_test)} hrs · baseline R² ${hd.baseline_r2.toFixed(3)}`;
+  document.getElementById('scatterTitle').textContent = `${hrs}-hour-ahead forecast vs. actual AQI (test hours)`;
+  document.getElementById('importanceTitle').textContent = `What the model leans on most (${hrs}h)`;
+
+  document.getElementById('m1').textContent = hd.r2.toFixed(3);
+  document.getElementById('m2').textContent = hd.mae.toFixed(2) + ' pts';
+  document.getElementById('m3').textContent = hd.baseline_mae.toFixed(2) + ' pts';
+  document.getElementById('m4').textContent = gain;
+
+  renderScatter(hd);
+  renderImportance(hd);
+}
+
+(function initHorizonTabs(){
+  const container = document.getElementById('horizonTabs');
+  AVAILABLE_HORIZONS.forEach((h, idx)=>{
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'horizon-tab';
+    btn.setAttribute('role', 'tab');
+    btn.dataset.horizon = h;
+    btn.textContent = `${h}h ahead`;
+    btn.addEventListener('click', ()=>selectHorizon(h));
+    btn.addEventListener('keydown', e=>{
+      if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const next = e.key === 'ArrowRight'
+        ? AVAILABLE_HORIZONS[(idx + 1) % AVAILABLE_HORIZONS.length]
+        : AVAILABLE_HORIZONS[(idx - 1 + AVAILABLE_HORIZONS.length) % AVAILABLE_HORIZONS.length];
+      selectHorizon(next);
+      container.querySelector(`[data-horizon="${next}"]`).focus();
+    });
+    container.appendChild(btn);
+  });
+  const defaultHorizon = HORIZONS[String(DATA.horizon_hours)] ? DATA.horizon_hours : AVAILABLE_HORIZONS[0];
+  selectHorizon(defaultHorizon);
 })();
 
 // ---- reveal on scroll ----
